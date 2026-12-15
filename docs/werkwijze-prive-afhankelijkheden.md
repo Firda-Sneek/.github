@@ -6,10 +6,11 @@ Sven koos op 15 december 2026: **"Ja doe mise met releases. De release versie mo
 
 ## De afspraak
 
-1. **Altijd een releaseversie.** Een afhankelijkheid komt uit een GitHub-release van de andere repo, vastgezet op een versie. Nooit een lokale clone, een junction of symlink, of de `main`-branch.
-2. **mise haalt de release op.** De afhankelijkheid staat als tool in `mise.toml`, met de `github:`-backend en een vaste versie. `mise install` downloadt en pakt het release-asset uit.
+1. **Altijd een releaseversie.** Een afhankelijkheid komt uit een GitHub-release van de andere repo, vastgezet op een versie. Nooit een lokale clone, een junction of symlink, of een branch zoals `main` of `master`.
+2. **mise haalt de release op.** De afhankelijkheid staat als tool in `mise.toml`, met de `github:`-backend en een exacte versie. `mise install` downloadt en pakt het release-asset uit.
 3. **mise wijst de tools naar de bestanden.** In `[env]` staan alleen paden, zodat Typst, asciidoctor of een buildscript de bestanden vindt.
 4. **Geen junctions of symlinks** naar een package-map op je pc, zoals `%APPDATA%\typst\packages\local`. Die braken bij de hernoeming van `firda-template` naar `template.firda-typst` (tool.projectopdrachtgenerator #6).
+5. **Exacte versie.** Zet de versie volledig neer, zoals `0.3.2`. Niet `latest`, geen prefix zoals `0.3` en geen bereik. Een prefix of `latest` schuift mee met nieuwe releases, en dan gebruik je niet meer de releaseversie die je hebt vastgezet.
 
 ## Eenmalig per pc
 
@@ -35,9 +36,11 @@ typst = "0.15.1"
 "github:Firda-Sneek/template.firda-typst" = { version = "0.3.2", asset_pattern = "firda-template-typst-*.tar.gz" }
 ```
 
+Dit voorbeeld werkt pas als het nieuwe release-asset van template.firda-typst is uitgebracht. De naam `firda-template-typst-<versie>.tar.gz` en de indeling hieronder komen met template.firda-typst#4. Release v0.3.2 heeft nu alleen `firda-template-0.3.2.tar.gz`; met het patroon hierboven stopt `mise install` dan met `No matching asset found`.
+
 Typst zoekt een lokaal package in `<package-path>/local/<naam>/<versie>/`. `TYPST_PACKAGE_PATH` (of `--package-path`) wijst naar die package-path. `@preview`-packages blijven uit de cache komen.
 
-Daarom moet het release-asset van een Typst-package deze indeling hebben:
+Daarom moet het release-asset van een Typst-package deze indeling hebben. Deze indeling `local/<naam>/<versie>/` komt met template.firda-typst#4 en bestaat nu nog niet. Het asset van v0.3.2 heeft de package-bestanden direct in de hoofdmap, dus tot het nieuwe asset er is, werkt het voorbeeld hierboven nog niet.
 
 ```text
 <repo>-<versie>/
@@ -55,7 +58,7 @@ Een repo die maar één Typst-package gebruikt, kan `TYPST_PACKAGE_PATH` naar de
 
 ## Voorbeeld: CSS-template
 
-Een site heeft de CSS, fonts en het logo nodig als bestanden in de site zelf, want de browser laadt ze via een pad in de repo. mise zet de release in zijn eigen installatiemap. Hoe de bestanden van daar in de site komen zonder vaste kopie in git, staat per repo in het migratie-issue.
+Een site heeft de CSS, fonts en het logo nodig als bestanden in de site zelf, want de browser laadt ze via een pad in de repo. mise zet de release in zijn eigen installatiemap. Hoe de bestanden van daar in de site komen zonder vaste kopie in git, is nog niet besloten. Dat volgt na template.firda-css#2 en het besluit van Sven. Release 0.1.0 van template.firda-css heeft nu nog geen asset.
 
 ## Een versie bijwerken
 
