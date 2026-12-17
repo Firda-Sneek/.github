@@ -12,6 +12,7 @@ Sven koos op 15 december 2026: **"Ja doe mise met releases. De release versie mo
 4. **mise wijst de tools naar `vendor/`.** In `[env]` staan alleen paden, zodat Typst, asciidoctor of een buildscript de bestanden vindt.
 5. **Geen junctions of symlinks** naar een package-map op je pc, zoals `%APPDATA%\typst\packages\local`. Die braken bij de hernoeming van `firda-template` naar `template.firda-typst` (tool.projectopdrachtgenerator #6).
 6. **Exacte versie.** Zet de versie volledig neer, zoals `0.3.2`. Niet `latest`, geen prefix zoals `0.3` en geen bereik. Een prefix of `latest` schuift mee met nieuwe releases, en dan gebruik je niet meer de releaseversie die je hebt vastgezet.
+7. **`mise.lock` in git.** Elke repo die een privé-release gebruikt, commit `mise.lock` naast `mise.toml`. Zie "mise.lock".
 
 ## Eenmalig per pc
 
@@ -119,10 +120,101 @@ De hook draait bij `mise install`, ook als alle tools al geïnstalleerd zijn. `m
 
 ```sh
 mise install
-rust-script scripts/vendor-releases.rs --check
+mise exec -- rust-script scripts/vendor-releases.rs --check
 ```
 
-Faalt `--check`, dan faalt de CI-stap. Lokaal draai je hetzelfde commando als je twijfelt of `vendor/` klopt, bijvoorbeeld na een waarschuwing van mise.
+`mise exec --` zet de tools van de repo, dus ook `rust-script`, op `PATH`. Dat is nodig als mise niet geactiveerd is, zoals in CI. Faalt `--check`, dan faalt de CI-stap. Lokaal draai je hetzelfde commando als je twijfelt of `vendor/` klopt, bijvoorbeeld na een waarschuwing van mise.
+
+
+## CI: toegang tot de privé-releases
+
+Op je eigen pc gebruikt mise je login van `gh`. CI heeft geen `gh`-login. Daarom is er het organisatie-secret `FIRDA_RELEASES_TOKEN` (besluit van Sven, 15 december 2026, 10:12):
+
+- een fine-grained token met resource owner **Firda-Sneek**;
+- alleen **Contents: read-only**;
+- alleen toegang tot de template-repo's (template.firda-typst en template.firda-css), later ook curriculum.projectdocumentatie.
+
+Sven beheert dit secret.
+
+mise leest een GitHub-token uit meerdere bronnen en gebruikt de eerste die een token heeft. Voor github.com is de volgorde volgens de mise-documentatie (2026.12): `MISE_GITHUB_TOKEN`, dan `GITHUB_API_TOKEN`, dan `GITHUB_TOKEN`, en daarna onder andere `gh`. Geef het secret daarom door als **`MISE_GITHUB_TOKEN`**. Dan wint het van de standaard `GITHUB_TOKEN` van de workflow, die alleen bij de eigen repo kan. Getest op de box met mise 2026.12.7 en `mise token github`: met beide variabelen gezet koos mise `MISE_GITHUB_TOKEN`.
+
+Voorbeeld van een CI-workflow in een consumer-repo:
+
+```yaml
+name: Vendor
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  vendor:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          install: false
+
+      - name: Kopie van het script is de canonieke versie
+        run: echo "e4f36ee340da28338bcb7c3aaf1f9154c29ebd995dfbb220ffa5e5d91a9df72c  scripts/vendor-releases.rs" | sha256sum -c -
+
+      - name: Releases installeren en vendor/ controleren
+        env:
+          MISE_GITHUB_TOKEN: ${{ secrets.FIRDA_RELEASES_TOKEN }}
+        run: |
+          mise lock --check
+          mise install --locked
+          mise exec -- rust-script scripts/vendor-releases.rs --check
+```
+
+- De actions staan vast op een commit-SHA, en de workflow heeft alleen `contents: read`.
+- `install: false` zorgt dat `jdx/mise-action` mise alleen installeert. Het installeren gebeurt daarna in de stap die het token krijgt.
+- Het token staat alleen als `env` van die ene stap, uit het secret. Het staat **nooit** in de repo, in `mise.toml` of in `[env]`. Print het niet, en gebruik `mise token github` alleen om te zien welke bron mise kiest.
+- Bij een pull request uit een fork geeft GitHub geen secrets mee. Zo'n run kan de privé-releases niet ophalen.
+- `mise lock --check` en `mise install --locked`: zie hieronder.
+
+## mise.lock
+
+`mise.lock` legt per tool de exacte versie vast, en voor de `github:`-backend per platform de download-URL en de SHA-256-checksum van het asset. Zo installeert iedereen, ook CI, precies hetzelfde asset, en valt het op als een asset achteraf vervangen wordt.
+
+Volgens de mise-documentatie (2026.12) en getest op de box met mise 2026.12.7:
+
+- **Aanzetten.** `[settings] lockfile = true` in `mise.toml` laat mise `mise.lock` aanmaken en bijwerken. Zonder die instelling werkt mise een bestaande `mise.lock` wel bij, maar maakt het geen nieuwe. `mise lock` maakt het bestand ook aan.
+- **Platforms.** Een nieuwe `mise.lock` krijgt de gangbare platforms. Met `mise lock --platform linux-x64,linux-arm64,macos-arm64,macos-x64,windows-x64` leg je de platforms vast die gebruikt worden. Een privé-release-asset is voor alle platforms hetzelfde, dus de URL en checksum zijn per platform gelijk.
+- **Checksums.** Voor `github:` legt mise per platform de URL en een `sha256:`-checksum vast.
+- **Installeren.** `mise install --locked` installeert alleen wat in `mise.lock` staat en controleert de checksum. `mise lock --check` controleert zonder iets te downloaden of `mise.lock` bij `mise.toml` past.
+- **Globale tools.** `mise install --locked` controleert standaard ook tools uit je globale mise-configuratie. Staan die niet in `mise.lock`, dan faalt het, ook als de repo zelf klopt. `MISE_LOCKED_SCOPES=project` beperkt de controle tot de repo. Die instelling kan alleen globaal of via de omgeving.
+
+Getest met de publieke tool `github:BurntSushi/ripgrep` 15.1.0 en met de privé-repo `github:Firda-Sneek/template.firda-typst` 0.3.2 (het huidige asset `firda-template-0.3.2.tar.gz`, met de gh-login van de box):
+
+| Situatie | Resultaat |
+| --- | --- |
+| `mise lock` met vijf platforms | `mise.lock` met per platform URL en `sha256:`-checksum |
+| `mise install --locked` met kloppende `mise.lock` | exit 0 |
+| checksum in `mise.lock` veranderd | `mise install --locked` en gewone `mise install` falen met "Checksum mismatch" (exit 1), ook bij de privé-repo |
+| platform van deze pc ontbreekt in `mise.lock` | `mise install --locked` faalt (exit 1); gewone `mise install` vult het platform aan |
+| versie in `mise.toml` gewijzigd | `mise install --locked` en `mise lock --check` falen (exit 1) |
+| `asset_pattern` in `mise.toml` gewijzigd | `mise install --locked` en `mise lock --check` falen (exit 1) |
+| `mise lock --check` met een veranderde checksum | exit 0: deze controle downloadt niets en ziet een andere checksum niet |
+
+`mise.lock` bevat geen token.
+
+Zo zet een consumer-repo `mise.lock` op:
+
+```sh
+# in mise.toml, onder [settings]:
+# lockfile = true
+mise lock --platform linux-x64,linux-arm64,macos-arm64,macos-x64,windows-x64
+git add mise.toml mise.lock
+```
+
+Daarna commit je `mise.lock` samen met `mise.toml`. Werk je een versie bij, draai dan `mise lock` opnieuw en commit de nieuwe `mise.lock`.
 
 ## Voorbeeld: Typst-template
 
@@ -165,8 +257,9 @@ Sites met eigen CSS die van template.firda-css is afgeleid, zoals software-devel
 1. Kijk welke release van de afhankelijkheid je wilt gebruiken.
 2. Pas de versie in `mise.toml` aan, met een exacte versie.
 3. Draai `mise install`. De hook werkt `vendor/` bij.
-4. Controleer met `rust-script scripts/vendor-releases.rs --check` dat `vendor/` klopt.
-5. Pas zo nodig de imports aan, bijvoorbeeld `@local/firda-template:0.3.2`.
+4. Draai `mise lock` en commit de nieuwe `mise.lock`.
+5. Controleer met `mise exec -- rust-script scripts/vendor-releases.rs --check` dat `vendor/` klopt.
+6. Pas zo nodig de imports aan, bijvoorbeeld `@local/firda-template:0.3.2`.
 
 ## Eisen aan releases
 
